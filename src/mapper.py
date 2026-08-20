@@ -52,6 +52,17 @@ def _first_dataprocessor(dprs: Optional[List[Dict]]) -> Optional[str]:
     return None
 
 
+def _has_personal_data(kitos_item: Dict[str, Any]) -> bool:
+    """Afgør om systemet behandler personoplysninger.
+
+    dataSensitivityLevels er et KITOS-enum: ["None", "PersonData", "SensitiveData", "LegalData"].
+    Når "Ingen personoplysninger" er valgt i KITOS, er listen ikke tom — den indeholder 'None'.
+    Derfor tæller kun værdier forskellige fra 'None' som reel personoplysning.
+    """
+    sensitivity = _safe_get(kitos_item, "gdpr", "dataSensitivityLevels") or []
+    return any(level != "None" for level in sensitivity)
+
+
 def map_kitos_to_sharepoint(
     kitos_item: Dict[str, Any],
     dprs: Optional[List[Dict]] = None,
@@ -82,11 +93,15 @@ def map_kitos_to_sharepoint(
         gdpr.directoryDocumentation.url          → GDPRAnmeldelseURL
         gdpr.dataSensitivityLevels               → PersondataKategorier
         gdpr.hostedAt                            → HostetHos
+        gdpr.dataSensitivityLevels (!= 'None')   → BehandlerPersonoplysninger
         DPR isAgreementConcluded == 'Yes'        → Databehandleraftale
         DPR general.dataProcessors[0].name       → Databehandler
     """
     roles = kitos_item.get("roles", [])
-    sensitivity = (_safe_get(kitos_item, "gdpr", "dataSensitivityLevels") or [])
+    sensitivity = [
+        level for level in (_safe_get(kitos_item, "gdpr", "dataSensitivityLevels") or [])
+        if level != "None"
+    ]
     lifecycle = _safe_get(kitos_item, "general", "validity", "lifeCycleStatus")
     valid = _safe_get(kitos_item, "general", "validity", "valid", default=True)
 
@@ -116,6 +131,7 @@ def map_kitos_to_sharepoint(
         "GDPRAnmeldelseURL":   _safe_get(kitos_item, "gdpr", "directoryDocumentation", "url"),
         "PersondataKategorier": ", ".join(sensitivity) if sensitivity else None,
         "HostetHos":           _safe_get(kitos_item, "general", "hostedAt"),
+        "BehandlerPersonoplysninger": _has_personal_data(kitos_item),
 
         # Databehandleraftale (fra DPR-opslag)
         "Databehandleraftale": _dpr_concluded(dprs),
