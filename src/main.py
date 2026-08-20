@@ -8,15 +8,11 @@ import sys
 
 from . import config
 from .kitos_client import KitosClient
+from .logger import setup_logging
 from .mapper import map_kitos_to_sharepoint
 from .sharepoint_client import SharePointClient
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s %(levelname)-8s %(message)s",
-    datefmt="%Y-%m-%d %H:%M:%S",
-    stream=sys.stdout,
-)
+setup_logging()
 logger = logging.getLogger(__name__)
 
 
