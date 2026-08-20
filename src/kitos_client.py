@@ -16,6 +16,7 @@ class KitosClient:
         self._email = email or config.KITOS_EMAIL
         self._password = password or config.KITOS_PASSWORD
         self._token: Optional[str] = None
+        self._user_email_cache: Dict[str, Optional[str]] = {}
         self._authenticate()
 
     # --- Auth ---
@@ -140,6 +141,32 @@ class KitosClient:
                 return org.get("uuid")
         logger.warning(f"Ingen organisation matchede '{name_contains}'")
         return None
+
+    # --- Bruger-opslag ---
+
+    def get_user_email(self, organization_uuid: str, user_uuid: str) -> Optional[str]:
+        """Henter e-mailadresse for en KITOS-bruger.
+
+        Cacher resultater per user_uuid, da samme person ofte er systemejer på flere systemer.
+        """
+        if user_uuid in self._user_email_cache:
+            return self._user_email_cache[user_uuid]
+
+        email: Optional[str] = None
+        try:
+            data = self._get(f"/organizations/{organization_uuid}/users/{user_uuid}")
+            email = (data or {}).get("email")
+        except requests.exceptions.HTTPError as e:
+            if e.response.status_code == 404:
+                logger.warning(f"KITOS-bruger {user_uuid} ikke fundet — springer email over")
+            else:
+                logger.error(f"HTTP fejl ved brugeropslag {user_uuid}: {e}")
+                raise
+        except (requests.exceptions.Timeout, requests.exceptions.ConnectionError):
+            raise
+
+        self._user_email_cache[user_uuid] = email
+        return email
 
     # --- Alle systemer (filtreret på organisation) ---
 

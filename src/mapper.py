@@ -1,4 +1,4 @@
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 
 # Mapping fra KITOS lifeCycleStatus (engelsk) til dansk visningsnavn
@@ -35,6 +35,15 @@ def _extract_role_name(roles: List[Dict], *patterns: str) -> Optional[str]:
     return None
 
 
+def _extract_role_uuid(roles: List[Dict], *patterns: str) -> Optional[str]:
+    """Finder UUID på første person hvis rollenavn indeholder et af mønstrene (case-insensitiv)."""
+    for entry in (roles or []):
+        role_name = _safe_get(entry, "role", "name", default="").lower()
+        if any(p.lower() in role_name for p in patterns):
+            return _safe_get(entry, "user", "uuid")
+    return None
+
+
 def _dpr_concluded(dprs: Optional[List[Dict]]) -> bool:
     """True hvis mindst én DPR har isAgreementConcluded = 'Yes'."""
     return any(
@@ -66,6 +75,7 @@ def _has_personal_data(kitos_item: Dict[str, Any]) -> bool:
 def map_kitos_to_sharepoint(
     kitos_item: Dict[str, Any],
     dprs: Optional[List[Dict]] = None,
+    resolve_user_email: Optional[Callable[[str, str], Optional[str]]] = None,
 ) -> Dict[str, Any]:
     """Mapper KITOS IT-systemanvendelse til SharePoint-feltstruktur.
 
@@ -73,6 +83,9 @@ def map_kitos_to_sharepoint(
         kitos_item  KITOS læsemodel fra /api/v2/it-system-usages
         dprs        Liste af DPR'er fra /api/v2/data-processing-registrations
                     (systemUsageUuid-filter). Kan udelades — giver Databehandleraftale=False.
+        resolve_user_email  Callback (organization_uuid, user_uuid) -> email | None.
+                    Bruges til at slå faglig/teknisk systemejers e-mail op i KITOS
+                    (fx KitosClient.get_user_email). Udelades e-mail hvis ikke angivet.
 
     Output:
         dict med interne SharePoint-kolonnenavne klar til upsert.
@@ -96,6 +109,8 @@ def map_kitos_to_sharepoint(
         gdpr.dataSensitivityLevels (!= 'None')   → BehandlerPersonoplysninger
         DPR isAgreementConcluded == 'Yes'        → Databehandleraftale
         DPR general.dataProcessors[0].name       → Databehandler
+        roles[faglig systemejer].user.uuid       → FagligSystemejerEmail (via resolve_user_email)
+        roles[teknisk systemejer].user.uuid      → TekniskSystemejerEmail (via resolve_user_email)
     """
     roles = kitos_item.get("roles", [])
     sensitivity = [
@@ -104,6 +119,17 @@ def map_kitos_to_sharepoint(
     ]
     lifecycle = _safe_get(kitos_item, "general", "validity", "lifeCycleStatus")
     valid = _safe_get(kitos_item, "general", "validity", "valid", default=True)
+
+    faglig_email: Optional[str] = None
+    teknisk_email: Optional[str] = None
+    org_uuid = _safe_get(kitos_item, "organizationContext", "uuid")
+    if resolve_user_email and org_uuid:
+        faglig_uuid = _extract_role_uuid(roles, "faglig systemejer")
+        teknisk_uuid = _extract_role_uuid(roles, "teknisk systemejer")
+        if faglig_uuid:
+            faglig_email = resolve_user_email(org_uuid, faglig_uuid)
+        if teknisk_uuid:
+            teknisk_email = resolve_user_email(org_uuid, teknisk_uuid)
 
     return {
         # Stamfelter
@@ -125,6 +151,8 @@ def map_kitos_to_sharepoint(
         "Systemejer":          None,  # Leder af ansvarlig organisationsenhed — sættes eksternt
         "faglig_systemejer":   _extract_role_name(roles, "faglig systemejer"),
         "teknisk_systemejer":  _extract_role_name(roles, "teknisk systemejer"),
+        "FagligSystemejerEmail": faglig_email,
+        "TekniskSystemejerEmail": teknisk_email,
         "Forvalter":           _safe_get(kitos_item, "organizationUsage", "responsibleOrganizationUnit", "name"),
 
         # GDPR

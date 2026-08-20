@@ -121,7 +121,7 @@ def process(orchestrator_connection: OrchestratorConnection, queue_element: Queu
 
             title = system.get("systemContext", {}).get("name", system_uuid)
             dprs    = kitos.get_dprs_for_system_usage(system_uuid)
-            sp_data = map_kitos_to_sharepoint(system, dprs)
+            sp_data = map_kitos_to_sharepoint(system, dprs, resolve_user_email=kitos.get_user_email)
             action  = sp.upsert_sync_item(sp_data)
 
             if action == "created":
