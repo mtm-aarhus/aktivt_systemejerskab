@@ -15,6 +15,9 @@ def find_descendant_unit_uuids(units: List[dict], root_name: str) -> Set[str]:
     if not roots:
         raise ValueError(f"Organisationsenhed '{root_name}' blev ikke fundet i KITOS")
 
+    if not any((u.get("parentOrganizationUnit") or {}).get("uuid") for u in units):
+        raise ValueError("KITOS-svaret indeholder ingen parentOrganizationUnit — organisationstræet kan ikke bygges")
+
     children: Dict[str, List[str]] = {}
     for unit in units:
         parent_uuid = (unit.get("parentOrganizationUnit") or {}).get("uuid")
@@ -29,6 +32,8 @@ def find_descendant_unit_uuids(units: List[dict], root_name: str) -> Set[str]:
             continue
         result.add(uuid)
         queue.extend(children.get(uuid, []))
+    if len(result) == len(roots):
+        raise ValueError(f"Organisationsenhed '{root_name}' har ingen underenheder i KITOS — tjek svaret")
     return result
 
 

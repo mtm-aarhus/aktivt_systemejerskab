@@ -27,18 +27,28 @@ def _is_mtm_system(system: dict) -> bool:
     return False
 
 
-def sync_magistrat(items: list, magistrat_by_uuid: dict, titles: dict, sp, log) -> int:
-    """Sætter Magistrat på navneliste-items hvor værdien mangler eller afviger. Returnerer antal ændringer."""
-    changed = 0
+def sync_magistrat(items: list, magistrat_by_uuid: dict, titles: dict, sp, log, log_error) -> tuple:
+    """Sætter Magistrat på navneliste-items hvor værdien mangler eller afviger.
+
+    Fejl på enkelte items logges og tælles, så resten af kørslen fortsætter.
+    Returnerer (antal ændringer, antal fejl).
+    """
+    changed = errors = 0
     for item in items:
         ny = magistrat_by_uuid.get(item["uuid"])
         if not ny or item.get("magistrat") == ny:
             continue
         gammel = item.get("magistrat")
-        sp.update_mtm_magistrat(item["id"], ny)
-        log(f"  [MAGISTRAT] {titles.get(item['uuid'], item['uuid'])}: {gammel or '—'} → {ny}")
+        titel = titles.get(item["uuid"], item["uuid"])
+        try:
+            sp.update_mtm_magistrat(item["id"], ny)
+        except Exception as e:  # pylint: disable=broad-exception-caught
+            errors += 1
+            log_error(f"  Fejl ved opdatering af Magistrat for {titel} ({item['uuid']}): {e}")
+            continue
+        log(f"  [MAGISTRAT] {titel}: {gammel or '—'} → {ny}")
         changed += 1
-    return changed
+    return changed, errors
 
 
 # pylint: disable-next=unused-argument
@@ -125,7 +135,10 @@ def process(orchestrator_connection: OrchestratorConnection, queue_element: Queu
                 orchestrator_connection.log_error(f"  Fejl ved tilføjelse af {title} ({uuid}): {e}")
 
     # --- Trin 3b: Sæt/ret Magistrat på eksisterende items ---
-    magistrat_skift = sync_magistrat(mtm_items, magistrat_by_uuid, titles, sp, orchestrator_connection.log_info)
+    magistrat_skift, magistrat_errors = sync_magistrat(
+        mtm_items, magistrat_by_uuid, titles, sp,
+        orchestrator_connection.log_info, orchestrator_connection.log_error,
+    )
     orchestrator_connection.log_info(f"Magistrat opdateret på {magistrat_skift} items.")
 
     # --- Trin 4: Deaktiver fjernede systemer (i MTM-listen men ikke i KITOS) ---
@@ -182,11 +195,13 @@ def process(orchestrator_connection: OrchestratorConnection, queue_element: Queu
             orchestrator_connection.log_error(f"  Fejl ved synkronisering af {system_uuid}: {e}")
 
     orchestrator_connection.log_info(
-        f"=== Sync færdig === MTM: {antal_mtm} | MBA: {antal_mba} | Magistrat-skift: {magistrat_skift} | "
+        f"=== Sync færdig === MTM: {antal_mtm} | MBA: {antal_mba} | Magistrat-skift: {magistrat_skift} | Magistratfejl: {magistrat_errors} | "
         f"Nye: {len(new_uuids)} | Tilføjelsesfejl: {add_errors} | "
         f"Fjernede: {len(removed_uuids)} | "
         f"Oprettet: {created} | Opdateret: {updated} | Sprunget over: {skipped} | Fejl: {errors}"
     )
 
-    if add_errors or errors:
-        raise RuntimeError(f"{add_errors} tilføjelsesfejl og {errors} synkfejl under kørsel.")
+    if add_errors or errors or magistrat_errors:
+        raise RuntimeError(
+            f"{add_errors} tilføjelsesfejl, {magistrat_errors} magistratfejl og {errors} synkfejl under kørsel."
+        )
