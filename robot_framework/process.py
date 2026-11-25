@@ -6,6 +6,7 @@ from office365.sharepoint.client_context import ClientContext
 
 from robot_framework import config
 from src.kitos_client import KitosClient
+from src.magistrat import classify_magistrat, find_descendant_unit_uuids
 from src.mapper import map_kitos_to_sharepoint
 from src.sharepoint_client import SharePointClient
 
@@ -24,6 +25,20 @@ def _is_mtm_system(system: dict) -> bool:
         if any(unit == enhed or unit in enhed for unit in config.MTM_UNITS_WHITELIST):
             return True
     return False
+
+
+def sync_magistrat(items: list, magistrat_by_uuid: dict, titles: dict, sp, log) -> int:
+    """Sætter Magistrat på navneliste-items hvor værdien mangler eller afviger. Returnerer antal ændringer."""
+    changed = 0
+    for item in items:
+        ny = magistrat_by_uuid.get(item["uuid"])
+        if not ny or item.get("magistrat") == ny:
+            continue
+        gammel = item.get("magistrat")
+        sp.update_mtm_magistrat(item["id"], ny)
+        log(f"  [MAGISTRAT] {titles.get(item['uuid'], item['uuid'])}: {gammel or '—'} → {ny}")
+        changed += 1
+    return changed
 
 
 # pylint: disable-next=unused-argument
@@ -57,34 +72,61 @@ def process(orchestrator_connection: OrchestratorConnection, queue_element: Queu
 
     sp = SharePointClient(ctx=sp_ctx)
 
-    # --- Trin 1: Hent alle systemer fra KITOS og filtrer på MTM ---
+    # --- Trin 1: Hent alle systemer fra KITOS og klassificer som MTM / MBA ---
     orchestrator_connection.log_info("Henter alle systemer fra KITOS...")
     all_systems = kitos.get_all_system_usages()
-    mtm_systems = [s for s in all_systems if _is_mtm_system(s)]
-    kitos_by_uuid = {s["uuid"]: s for s in mtm_systems if s.get("uuid")}
+
+    org_uuid = next(
+        (s["organizationContext"]["uuid"] for s in all_systems if (s.get("organizationContext") or {}).get("uuid")),
+        None,
+    )
+    if not org_uuid:
+        raise RuntimeError("Kunne ikke finde organisations-UUID i KITOS-svaret.")
+    units = kitos.get_organization_units(org_uuid)
+    mba_unit_uuids = find_descendant_unit_uuids(units, config.MBA_ROOT_UNIT_NAME)
     orchestrator_connection.log_info(
-        f"Hentede {len(all_systems)} systemer i alt — filtreret til {len(kitos_by_uuid)} MTM-systemer."
+        f"Fandt {len(mba_unit_uuids)} organisationsenheder under '{config.MBA_ROOT_UNIT_NAME}'."
+    )
+
+    magistrat_by_uuid = {}
+    kitos_by_uuid = {}
+    for s in all_systems:
+        uuid = s.get("uuid")
+        magistrat = classify_magistrat(s, mba_unit_uuids, _is_mtm_system) if uuid else None
+        if magistrat:
+            magistrat_by_uuid[uuid] = magistrat
+            kitos_by_uuid[uuid] = s
+    titles = {u: s.get("systemContext", {}).get("name", u) for u, s in kitos_by_uuid.items()}
+    antal_mtm = sum(1 for m in magistrat_by_uuid.values() if m == "MTM")
+    antal_mba = sum(1 for m in magistrat_by_uuid.values() if m == "MBA")
+    orchestrator_connection.log_info(
+        f"Hentede {len(all_systems)} systemer i alt — filtreret til {len(kitos_by_uuid)} systemer "
+        f"(MTM: {antal_mtm}, MBA: {antal_mba})."
     )
 
     # --- Trin 2: Hent alle items fra MTM-listen ---
-    orchestrator_connection.log_info(f"Henter alle items fra MTM-listen '{config.MTM_LIST}'...")
+    orchestrator_connection.log_info(f"Henter alle items fra navnelisten '{config.MTM_LIST}'...")
     mtm_items = sp.get_all_mtm_items()
     mtm_by_uuid = {item["uuid"]: item for item in mtm_items}
-    orchestrator_connection.log_info(f"Fandt {len(mtm_by_uuid)} items i MTM-listen.")
+    orchestrator_connection.log_info(f"Fandt {len(mtm_by_uuid)} items i navnelisten.")
 
     # --- Trin 3: Tilføj nye systemer (i KITOS men ikke i MTM-listen) ---
     new_uuids = set(kitos_by_uuid) - set(mtm_by_uuid)
     add_errors = 0
     if new_uuids:
-        orchestrator_connection.log_info(f"Tilføjer {len(new_uuids)} nye systemer til MTM-listen...")
+        orchestrator_connection.log_info(f"Tilføjer {len(new_uuids)} nye systemer til navnelisten...")
         for uuid in new_uuids:
-            title = kitos_by_uuid[uuid].get("systemContext", {}).get("name", uuid)
+            title = titles[uuid]
             try:
-                sp.add_mtm_item(uuid, title)
+                sp.add_mtm_item(uuid, title, magistrat_by_uuid[uuid])
                 orchestrator_connection.log_info(f"  [NY] {title}")
             except Exception as e:  # pylint: disable=broad-exception-caught
                 add_errors += 1
                 orchestrator_connection.log_error(f"  Fejl ved tilføjelse af {title} ({uuid}): {e}")
+
+    # --- Trin 3b: Sæt/ret Magistrat på eksisterende items ---
+    magistrat_skift = sync_magistrat(mtm_items, magistrat_by_uuid, titles, sp, orchestrator_connection.log_info)
+    orchestrator_connection.log_info(f"Magistrat opdateret på {magistrat_skift} items.")
 
     # --- Trin 4: Deaktiver fjernede systemer (i MTM-listen men ikke i KITOS) ---
     removed_uuids = set(mtm_by_uuid) - set(kitos_by_uuid)
@@ -121,7 +163,11 @@ def process(orchestrator_connection: OrchestratorConnection, queue_element: Queu
 
             title = system.get("systemContext", {}).get("name", system_uuid)
             dprs    = kitos.get_dprs_for_system_usage(system_uuid)
-            sp_data = map_kitos_to_sharepoint(system, dprs, resolve_user_email=kitos.get_user_email)
+            sp_data = map_kitos_to_sharepoint(
+                system, dprs,
+                resolve_user_email=kitos.get_user_email,
+                magistrat=magistrat_by_uuid.get(system_uuid),
+            )
             action  = sp.upsert_sync_item(sp_data)
 
             if action == "created":
@@ -136,7 +182,8 @@ def process(orchestrator_connection: OrchestratorConnection, queue_element: Queu
             orchestrator_connection.log_error(f"  Fejl ved synkronisering af {system_uuid}: {e}")
 
     orchestrator_connection.log_info(
-        f"=== Sync færdig === Nye: {len(new_uuids)} | Tilføjelsesfejl: {add_errors} | "
+        f"=== Sync færdig === MTM: {antal_mtm} | MBA: {antal_mba} | Magistrat-skift: {magistrat_skift} | "
+        f"Nye: {len(new_uuids)} | Tilføjelsesfejl: {add_errors} | "
         f"Fjernede: {len(removed_uuids)} | "
         f"Oprettet: {created} | Opdateret: {updated} | Sprunget over: {skipped} | Fejl: {errors}"
     )
