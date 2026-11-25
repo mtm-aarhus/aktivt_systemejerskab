@@ -142,6 +142,24 @@ class KitosClient:
         logger.warning(f"Ingen organisation matchede '{name_contains}'")
         return None
 
+    def get_organization_units(self, organization_uuid: str, page_size: int = 250) -> List[Dict[str, Any]]:
+        """Henter alle organisationsenheder (inkl. parentOrganizationUnit) for en organisation."""
+        results: List[Dict[str, Any]] = []
+        page = 0
+        while True:
+            data = self._get(
+                f"/organizations/{organization_uuid}/organization-units",
+                {"page": page, "pageSize": page_size},
+            )
+            if not data:
+                break
+            results.extend(data)
+            if len(data) < page_size:
+                break
+            page += 1
+        logger.info(f"Hentede {len(results)} organisationsenheder fra KITOS")
+        return results
+
     # --- Bruger-opslag ---
 
     def get_user_email(self, organization_uuid: str, user_uuid: str) -> Optional[str]:

@@ -25,6 +25,10 @@ MTM_LIST = "a_s_MTM Systemer"
 MTM_ACTIVE_FIELD = "AktivSync"
 SHAREPOINT_SYNC_LIST = "a_s_IT-Systemer KITOS"
 
+# Magistrat (MTM / MBA)
+MAGISTRAT_FIELD = "Magistrat"
+MBA_ROOT_UNIT_NAME = "Borgmesterens Afdeling"
+
 # KITOS MTM-filter: nøgleord og kendte underenheder
 MTM_KEYWORDS = ["teknik", "milj", "mtm"]
 MTM_UNITS_WHITELIST = {
