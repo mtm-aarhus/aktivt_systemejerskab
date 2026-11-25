@@ -27,7 +27,7 @@ def _is_mtm_system(system: dict) -> bool:
     return False
 
 
-def sync_magistrat(items: list, magistrat_by_uuid: dict, titles: dict, sp, log, log_error) -> tuple:
+def sync_magistrat(items: list, magistrat_by_uuid: dict, titles: dict, sp, *, log, log_error) -> tuple:
     """Sætter Magistrat på navneliste-items hvor værdien mangler eller afviger.
 
     Fejl på enkelte items logges og tælles, så resten af kørslen fortsætter.
@@ -137,7 +137,7 @@ def process(orchestrator_connection: OrchestratorConnection, queue_element: Queu
     # --- Trin 3b: Sæt/ret Magistrat på eksisterende items ---
     magistrat_skift, magistrat_errors = sync_magistrat(
         mtm_items, magistrat_by_uuid, titles, sp,
-        orchestrator_connection.log_info, orchestrator_connection.log_error,
+        log=orchestrator_connection.log_info, log_error=orchestrator_connection.log_error,
     )
     orchestrator_connection.log_info(f"Magistrat opdateret på {magistrat_skift} items.")
 

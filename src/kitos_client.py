@@ -180,8 +180,6 @@ class KitosClient:
             else:
                 logger.error(f"HTTP fejl ved brugeropslag {user_uuid}: {e}")
                 raise
-        except (requests.exceptions.Timeout, requests.exceptions.ConnectionError):
-            raise
 
         self._user_email_cache[user_uuid] = email
         return email
