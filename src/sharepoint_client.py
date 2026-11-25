@@ -12,6 +12,7 @@ from . import config
 logger = logging.getLogger(__name__)
 
 _KITOS_UUID_FIELD = "KitosUUID"
+_MAGISTRAT_FIELD = "Magistrat"
 
 
 class SharePointClient:
@@ -51,6 +52,7 @@ class SharePointClient:
                         "uuid": uuid,
                         "id": item.properties.get("ID"),
                         "active": bool(item.properties.get(self.mtm_active_field)),
+                        "magistrat": item.properties.get(_MAGISTRAT_FIELD),
                     })
             logger.info(f"Hentet {len(result)} items med UUID ud af {len(items)} total i '{self.mtm_list_name}'")
             return result
@@ -87,7 +89,7 @@ class SharePointClient:
 
     # --- MTM-liste: skriv ---
 
-    def add_mtm_item(self, uuid: str, title: str) -> None:
+    def add_mtm_item(self, uuid: str, title: str, magistrat: str) -> None:
         """Tilføjer ét system til MTM-listen med AktivSync = Ja.
 
         Springer over hvis UUID allerede findes (duplicate-safe).
@@ -108,6 +110,7 @@ class SharePointClient:
                     "Title": title,
                     _KITOS_UUID_FIELD: uuid,
                     self.mtm_active_field: True,
+                    _MAGISTRAT_FIELD: magistrat,
                 })
                 ctx.execute_query()
                 logger.debug(f"Tilføjet til MTM-listen: {title} ({uuid})")
@@ -134,6 +137,14 @@ class SharePointClient:
             logger.debug(f"Deaktiveret MTM-item ID={item_id} ({uuid})")
         except Exception as e:
             logger.warning(f"Kunne ikke deaktivere MTM-item ID={item_id} ({uuid}) — springer over: {e}")
+
+    def update_mtm_magistrat(self, item_id: int, magistrat: str) -> None:
+        """Opdaterer Magistrat-feltet på et item i navnelisten."""
+        ctx = self._get_context()
+        item = ctx.web.lists.get_by_title(self.mtm_list_name).items.get_by_id(item_id)
+        item.set_property(_MAGISTRAT_FIELD, magistrat)
+        item.update().execute_query()
+        logger.debug(f"Opdateret Magistrat={magistrat} på MTM-item ID={item_id}")
 
     # --- Synkliste: opslag ---
 

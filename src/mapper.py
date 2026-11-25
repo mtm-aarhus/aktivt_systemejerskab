@@ -76,6 +76,7 @@ def map_kitos_to_sharepoint(
     kitos_item: Dict[str, Any],
     dprs: Optional[List[Dict]] = None,
     resolve_user_email: Optional[Callable[[str, str], Optional[str]]] = None,
+    magistrat: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Mapper KITOS IT-systemanvendelse til SharePoint-feltstruktur.
 
@@ -86,6 +87,7 @@ def map_kitos_to_sharepoint(
         resolve_user_email  Callback (organization_uuid, user_uuid) -> email | None.
                     Bruges til at slå faglig/teknisk systemejers e-mail op i KITOS
                     (fx KitosClient.get_user_email). Udelades e-mail hvis ikke angivet.
+        magistrat   "MTM" / "MBA" — skrives til kolonnen Magistrat.
 
     Output:
         dict med interne SharePoint-kolonnenavne klar til upsert.
@@ -137,6 +139,7 @@ def map_kitos_to_sharepoint(
         "Title":               _safe_get(kitos_item, "systemContext", "name"),
         "LokalID":             _safe_get(kitos_item, "general", "localSystemId"),
         "Organisation":        _safe_get(kitos_item, "organizationContext", "name"),
+        "Magistrat":           magistrat,
         "SidstOpdateret":      kitos_item.get("lastModified"),
         "Deaktiveret":         not valid,
 
