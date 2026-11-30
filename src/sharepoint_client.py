@@ -13,6 +13,7 @@ logger = logging.getLogger(__name__)
 
 _KITOS_UUID_FIELD = "KitosUUID"
 _MAGISTRAT_FIELD = "Magistrat"
+_MAX_ATTEMPTS = 3
 
 
 class SharePointClient:
@@ -195,10 +196,24 @@ class SharePointClient:
         Returnerer 'created' eller 'updated'.
         """
         kitos_uuid = sp_data[_KITOS_UUID_FIELD]
+        clean_data = _clean_for_sharepoint(sp_data)
+        for attempt in range(1, _MAX_ATTEMPTS + 1):
+            try:
+                return self._upsert_once(kitos_uuid, clean_data)
+            except RequestsConnectionError as e:
+                if attempt == _MAX_ATTEMPTS:
+                    raise
+                wait = 2 ** attempt
+                logger.warning(f"Forbindelsesfejl ved upsert af {kitos_uuid} (forsøg {attempt}) — prøver igen om {wait}s: {e}")
+                time.sleep(wait)
+        raise AssertionError("unreachable")
+
+    def _upsert_once(self, kitos_uuid: str, clean_data: Dict[str, Any]) -> str:
+        # Genslår eksisterende item ved hvert forsøg, så et retry efter en
+        # oprettelse hvis svar gik tabt bliver til en opdatering i stedet for en dublet.
         try:
             ctx = self._get_context()
             existing = self.get_sync_item_by_uuid(kitos_uuid)
-            clean_data = _clean_for_sharepoint(sp_data)
 
             if existing:
                 item_id = existing["ID"]

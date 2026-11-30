@@ -1,4 +1,5 @@
 import logging
+import time
 from typing import Optional, List, Dict, Any
 
 import requests
@@ -8,6 +9,7 @@ from . import config
 logger = logging.getLogger(__name__)
 
 _AUTH_URL = "https://kitos.dk/api/authorize/GetToken"
+_MAX_ATTEMPTS = 3
 
 
 class KitosClient:
@@ -41,7 +43,20 @@ class KitosClient:
     # --- Intern HTTP-hjælper ---
 
     def _get(self, path: str, params: Optional[Dict] = None) -> Any:
+        """GET mod KITOS med op til _MAX_ATTEMPTS forsøg ved forbindelsesfejl/timeout."""
         url = f"{self.base_url}{path}"
+        for attempt in range(1, _MAX_ATTEMPTS + 1):
+            try:
+                return self._get_once(url, params)
+            except (requests.exceptions.Timeout, requests.exceptions.ConnectionError) as e:
+                if attempt == _MAX_ATTEMPTS:
+                    raise
+                wait = 2 ** attempt
+                logger.warning(f"Forbindelsesfejl ved {url} (forsøg {attempt}) — prøver igen om {wait}s: {e}")
+                time.sleep(wait)
+        raise AssertionError("unreachable")
+
+    def _get_once(self, url: str, params: Optional[Dict]) -> Any:
         logger.debug(f"GET {url} params={params}")
 
         try:
