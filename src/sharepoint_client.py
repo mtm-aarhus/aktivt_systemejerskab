@@ -251,12 +251,18 @@ class SharePointClient:
 
 # --- Hjælpefunktioner ---
 
+# Felter hvor None skal skrives som tom værdi, så en værdi der er fjernet i KITOS
+# også forsvinder i SharePoint. Øvrige None-værdier udelades som hidtil.
+_CLEARABLE_FIELDS = {"KontraktUUID", "KontraktBemaerkning", "KontraktStartdato", "KontraktUdloebsdato"}
+
 def _clean_for_sharepoint(data: Dict[str, Any]) -> Dict[str, Any]:
     """Fjerner None-værdier og formaterer URL-felter korrekt."""
     result = {}
     url_fields = {"GDPRAnmeldelseURL"}
     for key, value in data.items():
         if value is None:
+            if key in _CLEARABLE_FIELDS:
+                result[key] = None
             continue
         if key in url_fields:
             if isinstance(value, str):

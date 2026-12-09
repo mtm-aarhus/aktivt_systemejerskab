@@ -7,7 +7,7 @@ from office365.sharepoint.client_context import ClientContext
 from robot_framework import config
 from src.kitos_client import KitosClient
 from src.magistrat import classify_magistrat, find_descendant_unit_uuids
-from src.mapper import map_kitos_to_sharepoint
+from src.mapper import fetch_main_contract, map_kitos_to_sharepoint
 from src.sharepoint_client import SharePointClient
 
 
@@ -180,6 +180,7 @@ def process(orchestrator_connection: OrchestratorConnection, queue_element: Queu
                 system, dprs,
                 resolve_user_email=kitos.get_user_email,
                 magistrat=magistrat_by_uuid.get(system_uuid),
+                contract=fetch_main_contract(system, kitos.get_it_contract),
             )
             action  = sp.upsert_sync_item(sp_data)
 

@@ -9,7 +9,7 @@ import sys
 from . import config
 from .kitos_client import KitosClient
 from .logger import setup_logging
-from .mapper import map_kitos_to_sharepoint
+from .mapper import fetch_main_contract, map_kitos_to_sharepoint
 from .sharepoint_client import SharePointClient
 
 setup_logging()
@@ -43,7 +43,11 @@ def main() -> None:
                 continue
 
             dprs = kitos.get_dprs_for_system_usage(system["uuid"])
-            sp_data = map_kitos_to_sharepoint(system, dprs, resolve_user_email=kitos.get_user_email)
+            sp_data = map_kitos_to_sharepoint(
+                system, dprs,
+                resolve_user_email=kitos.get_user_email,
+                contract=fetch_main_contract(system, kitos.get_it_contract),
+            )
             action = sp.upsert_sync_item(sp_data)
 
             if action == "created":

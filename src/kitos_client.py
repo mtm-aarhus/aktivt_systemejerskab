@@ -19,6 +19,7 @@ class KitosClient:
         self._password = password or config.KITOS_PASSWORD
         self._token: Optional[str] = None
         self._user_email_cache: Dict[str, Optional[str]] = {}
+        self._contract_cache: Dict[str, Optional[Dict[str, Any]]] = {}
         self._authenticate()
 
     # --- Auth ---
@@ -198,6 +199,33 @@ class KitosClient:
 
         self._user_email_cache[user_uuid] = email
         return email
+
+    # --- Kontrakt-opslag ---
+
+    def get_it_contract(self, contract_uuid: str) -> Optional[Dict[str, Any]]:
+        """Henter en IT-kontrakt fra /api/v2/it-contracts/{uuid}.
+
+        Returnerer None hvis kontrakten ikke findes eller ikke må læses (404/403).
+        Cacher per UUID, da flere systemer kan dele samme kontrakt.
+        """
+        if contract_uuid in self._contract_cache:
+            return self._contract_cache[contract_uuid]
+
+        contract: Optional[Dict[str, Any]] = None
+        try:
+            contract = self._get(f"/it-contracts/{contract_uuid}")
+        except requests.exceptions.HTTPError as e:
+            if e.response is not None and e.response.status_code in (403, 404):
+                logger.warning(
+                    f"KITOS-kontrakt {contract_uuid} kunne ikke hentes "
+                    f"(HTTP {e.response.status_code}) — springer kontraktfelter over"
+                )
+            else:
+                logger.error(f"HTTP fejl ved kontraktopslag {contract_uuid}: {e}")
+                raise
+
+        self._contract_cache[contract_uuid] = contract
+        return contract
 
     # --- Alle systemer (filtreret på organisation) ---
 
