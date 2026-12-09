@@ -107,7 +107,7 @@ def _build_context_local(site_url: str) -> ClientContext:
 
 def run_sync(kitos_email: str, kitos_password: str, sp_ctx: ClientContext) -> None:
     from src.kitos_client import KitosClient
-    from src.mapper import map_kitos_to_sharepoint
+    from src.mapper import fetch_main_contract, map_kitos_to_sharepoint
     from src.sharepoint_client import SharePointClient
 
     sp    = SharePointClient(ctx=sp_ctx)
@@ -133,7 +133,10 @@ def run_sync(kitos_email: str, kitos_password: str, sp_ctx: ClientContext) -> No
                 continue
 
             dprs    = kitos.get_dprs_for_system_usage(system["uuid"])
-            sp_data = map_kitos_to_sharepoint(system, dprs)
+            sp_data = map_kitos_to_sharepoint(
+                system, dprs,
+                contract=fetch_main_contract(system, kitos.get_it_contract),
+            )
             action  = sp.upsert_sync_item(sp_data)
 
             if action == "created":

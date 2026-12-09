@@ -72,11 +72,50 @@ def _has_personal_data(kitos_item: Dict[str, Any]) -> bool:
     return any(level != "None" for level in sensitivity)
 
 
+def _date_only(value: Optional[str]) -> Optional[str]:
+    """Skærer et KITOS-tidsstempel ned til datoen (YYYY-MM-DD).
+
+    KITOS-datoer er kalenderdatoer med tid 00:00. Uden tid undgår vi, at
+    SharePoint flytter datoen en dag ved tidszoneomregning.
+    """
+    if not value or not isinstance(value, str):
+        return None
+    return value[:10]
+
+
+def map_contract_fields(
+    kitos_item: Dict[str, Any],
+    contract: Optional[Dict[str, Any]],
+) -> Dict[str, Any]:
+    """Udtrækker kontraktfelter fra systemets hovedkontrakt.
+
+    - Ingen hovedkontrakt på systemet: felterne sættes til None, så gamle
+      værdier ryddes i SharePoint.
+    - Hovedkontrakt, men kontrakten kunne ikke hentes: tom dict, så
+      SharePoint-værdierne efterlades urørt.
+    """
+    if not _safe_get(kitos_item, "general", "mainContract", "uuid"):
+        return {
+            "KontraktBemaerkning": None,
+            "KontraktStartdato":   None,
+            "KontraktUdloebsdato": None,
+        }
+    if contract is None:
+        return {}
+    notes = _safe_get(contract, "general", "notes")
+    return {
+        "KontraktBemaerkning": notes.strip() if isinstance(notes, str) and notes.strip() else None,
+        "KontraktStartdato":   _date_only(_safe_get(contract, "general", "validity", "validFrom")),
+        "KontraktUdloebsdato": _date_only(_safe_get(contract, "general", "validity", "validTo")),
+    }
+
+
 def map_kitos_to_sharepoint(
     kitos_item: Dict[str, Any],
     dprs: Optional[List[Dict]] = None,
     resolve_user_email: Optional[Callable[[str, str], Optional[str]]] = None,
     magistrat: Optional[str] = None,
+    contract: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Mapper KITOS IT-systemanvendelse til SharePoint-feltstruktur.
 
@@ -88,6 +127,9 @@ def map_kitos_to_sharepoint(
                     Bruges til at slå faglig/teknisk systemejers e-mail op i KITOS
                     (fx KitosClient.get_user_email). Udelades e-mail hvis ikke angivet.
         magistrat   "MTM" / "MBA" — skrives til kolonnen Magistrat.
+        contract    Hovedkontrakten fra /api/v2/it-contracts/{uuid}. Udelades den,
+                    mens systemet har en hovedkontrakt, medtages kontraktfelterne
+                    ikke (SharePoint-værdierne efterlades urørt).
 
     Output:
         dict med interne SharePoint-kolonnenavne klar til upsert.
@@ -102,6 +144,10 @@ def map_kitos_to_sharepoint(
         general.systemUsageCriticalityLevel.name → Kritikalitet
         general.validity.lifeCycleStatus         → Driftstatus (dansk)
         general.mainContract.name                → Kontrakt
+        general.mainContract.uuid                → KontraktUUID (bruges til link til kontrakten i KITOS)
+        contract.general.notes                   → KontraktBemaerkning
+        contract.general.validity.validFrom      → KontraktStartdato
+        contract.general.validity.validTo        → KontraktUdloebsdato
         roles[systemejer].user.name              → Systemejer
         roles[it-ansvarlig].user.name            → ITAnsvarlig
         organizationUsage.responsible...name     → Forvalter
@@ -133,7 +179,7 @@ def map_kitos_to_sharepoint(
         if teknisk_uuid:
             teknisk_email = resolve_user_email(org_uuid, teknisk_uuid)
 
-    return {
+    result = {
         # Stamfelter
         "KitosUUID":           kitos_item.get("uuid"),
         "Title":               _safe_get(kitos_item, "systemContext", "name"),
@@ -149,6 +195,7 @@ def map_kitos_to_sharepoint(
 
         # Kontrakt
         "Kontrakt":            _safe_get(kitos_item, "general", "mainContract", "name"),
+        "KontraktUUID":        _safe_get(kitos_item, "general", "mainContract", "uuid"),
 
         # Roller og ansvar
         "Systemejer":          None,  # Leder af ansvarlig organisationsenhed — sættes eksternt
@@ -168,3 +215,14 @@ def map_kitos_to_sharepoint(
         "Databehandleraftale": _dpr_concluded(dprs),
         "Databehandler":       _first_dataprocessor(dprs),
     }
+    result.update(map_contract_fields(kitos_item, contract))
+    return result
+
+
+def fetch_main_contract(
+    kitos_item: Dict[str, Any],
+    get_contract: Callable[[str], Optional[Dict[str, Any]]],
+) -> Optional[Dict[str, Any]]:
+    """Henter systemets hovedkontrakt via get_contract, hvis systemet har en."""
+    contract_uuid = _safe_get(kitos_item, "general", "mainContract", "uuid")
+    return get_contract(contract_uuid) if contract_uuid else None
